@@ -157,7 +157,7 @@ class ImouVd1StreamView(HomeAssistantView):
 
     url = "/api/imou_vd1/stream/{entry_id}"
     name = "api:imou_vd1:stream"
-    requires_auth = False
+    requires_auth = True
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass

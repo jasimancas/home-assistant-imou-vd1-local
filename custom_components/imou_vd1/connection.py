@@ -232,7 +232,7 @@ def strip_transport_framing(buffer):
 # tail) as a little-endian uint32 at offset 12.
 DHAV_MAGIC = b"DHAV"
 DHAV_HEADER_SIZE = 16
-DHAV_TYPE_KEYFRAME = 0xFC
+DHAV_TYPE_KEYFRAME = 0xFD  # 0xFC is a P-frame, 0xF0 audio
 
 
 def dhav_keyframe_offset(payload, newest=False):
@@ -407,6 +407,8 @@ def stream_to_stdout(sock, buffer, out, streaming_event):
 # ============================================================
 # DVRIP EVENTS (eventManager.attach on port 37777, F6 JSON framing)
 # ============================================================
+
+MAX_GOP_CACHE = 8 * 1024 * 1024
 
 A1_KEEPALIVE = b"\xa1" + (b"\x00" * 31)
 
@@ -658,24 +660,51 @@ class Broadcaster:
         self._lock = threading.Lock()
         self._clients = []
         self.streaming = threading.Event()
+        # Everything since the newest keyframe. The VD1 only sends one
+        # every ~5 s, so without this a snapshot or a new viewer waits
+        # up to that long before ffmpeg has anything it can decode.
+        # Keeping it filled means frames have to flow all the time, so
+        # streaming is never cleared.
+        self._gop = bytearray()
+        self.streaming.set()
 
-    def add_client(self, wfile):
+    def add_client(self, wfile, seed=False):
+        """With seed=True the client first gets the cached GOP, under
+        the same lock as the live writes so nothing falls in between."""
         with self._lock:
+            if seed and self._gop:
+                try:
+                    wfile.write(bytes(self._gop))
+                except Exception:
+                    return
             self._clients.append(wfile)
-            self.streaming.set()
-        _LOGGER.info("Broadcaster: client connected")
+        _LOGGER.debug("Broadcaster: client connected")
+
+    def gop(self):
+        """Bytes from the newest keyframe up to now (may be empty right
+        after the video channel (re)connects)."""
+        with self._lock:
+            return bytes(self._gop)
+
+    def _cache_locked(self, data):
+        offset = dhav_keyframe_offset(data, newest=True)
+        if offset is not None:
+            self._gop[:] = data[offset:]
+        elif self._gop:
+            self._gop += data
+            if len(self._gop) > MAX_GOP_CACHE:
+                # No keyframe for far too long: the cache is no use.
+                self._gop.clear()
 
     def remove_client(self, wfile):
         with self._lock:
             if wfile in self._clients:
                 self._clients.remove(wfile)
-                _LOGGER.info("Broadcaster: client disconnected")
-            if not self._clients:
-                self.streaming.clear()
-                _LOGGER.info("Broadcaster: streaming cleared")
+                _LOGGER.debug("Broadcaster: client disconnected")
 
     def write(self, data):
         with self._lock:
+            self._cache_locked(data)
             clients = list(self._clients)
 
         for wfile in clients:

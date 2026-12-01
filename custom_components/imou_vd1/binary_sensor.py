@@ -23,7 +23,8 @@ _LOGGER = logging.getLogger(__name__)
 # picks whichever is most specific (e.g. SmartMotionHuman for a person)
 # rather than always sending plain VideoMotion, so all known variants
 # are treated as "motion" here.
-_MOTION_CODES = {"VideoMotion", "SmartMotionHuman", "SmartMotionVehicle"}
+# "Intelligent" is what the VD1 sends in AOV mode for a detected person.
+_MOTION_CODES = {"VideoMotion", "SmartMotionHuman", "SmartMotionVehicle", "Intelligent"}
 
 # The camera's own Stop events fire in quick, inconsistent bursts, so
 # they're ignored entirely - once turned on, the sensor stays on for at

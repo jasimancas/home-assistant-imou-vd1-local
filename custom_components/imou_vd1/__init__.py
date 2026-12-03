@@ -46,10 +46,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         imou_data_center=data.get(CONF_IMOU_DATA_CENTER, DEFAULT_IMOU_DATA_CENTER),
     )
 
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = conn
+
+    # The select entity restores its last state and calls
+    # wake_and_connect or suspend accordingly in async_added_to_hass,
+    # so we only do an eager connect here as a fallback for before the
+    # select platform loads (first run / no restore state yet).
+    # The mode key is set by the select entity once it loads; until then
+    # we default to continuous for backwards compat.
     await hass.async_add_executor_job(conn.wake)
     await hass.async_add_executor_job(conn.connect)
-
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = conn
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -59,5 +65,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         conn: CameraConnection = hass.data[DOMAIN].pop(entry.entry_id)
+        hass.data[DOMAIN].pop(f"{entry.entry_id}_mode", None)
         await hass.async_add_executor_job(conn.close)
     return unload_ok

@@ -33,6 +33,15 @@
       "motion": {
         "name": "Motion"
       }
+    },
+    "select": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "continuous": "Continuous",
+          "on_demand": "On demand"
+        }
+      }
     }
   }
 }

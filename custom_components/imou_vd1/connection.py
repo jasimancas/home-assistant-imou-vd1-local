@@ -789,8 +789,23 @@ class CameraConnection:
         self._event_subscribers: dict[int, tuple] = {}
         self._next_token = itertools.count(1)
 
+    @property
+    def is_connected(self):
+        return bool(self._threads) and not self._stop_event.is_set()
+
     def wake(self):
         wake_camera(self.imou_app_id, self.imou_app_secret, self.imou_device_id, self.imou_data_center)
+
+    def wake_and_connect(self):
+        if self.is_connected:
+            return
+        self.wake()
+        self.connect()
+
+    def suspend(self):
+        if not self._threads:
+            return
+        self.close()
 
     def connect(self):
         self._stop_event.clear()

@@ -17,4 +17,11 @@ DEFAULT_CHANNEL = 0
 DEFAULT_STREAM = 0
 DEFAULT_IMOU_DATA_CENTER = "fk"
 
-PLATFORMS = ["button", "binary_sensor", "camera"]
+MODE_CONTINUOUS = "continuous"
+MODE_ON_DEMAND = "on_demand"
+DEFAULT_MODE = MODE_CONTINUOUS
+
+# Seconds of inactivity before on-demand mode tears down the stream.
+ON_DEMAND_IDLE_TIMEOUT = 300
+
+PLATFORMS = ["button", "binary_sensor", "camera", "select"]

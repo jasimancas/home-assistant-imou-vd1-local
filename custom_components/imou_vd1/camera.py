@@ -12,22 +12,22 @@ from aiohttp import web
 from homeassistant.components.camera import Camera
 from homeassistant.components.ffmpeg import get_ffmpeg_manager
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_aiohttp_proxy_stream
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN
+from .const import DOMAIN, MODE_ON_DEMAND, ON_DEMAND_IDLE_TIMEOUT
 from .entity import ImouVd1Entity
 from .stream import _QueueSink
 
 _LOGGER = logging.getLogger(__name__)
 
 SNAPSHOT_TIMEOUT = 10.0
-# Several cards asking for a thumbnail at once shouldn't each start
-# their own ffmpeg: a snapshot this fresh is handed out again instead.
 SNAPSHOT_CACHE_SECONDS = 2.0
 MJPEG_FPS = 10
 MJPEG_WIDTH = 1280
+WAKE_CONNECT_TIMEOUT = 15.0
 
 
 class _StdinWriter:
@@ -62,6 +62,39 @@ class ImouVd1Camera(ImouVd1Entity, Camera):
         self._snapshot: bytes | None = None
         self._snapshot_at = 0.0
         self._snapshot_lock = asyncio.Lock()
+        self._idle_unsub = None
+
+    def _current_mode(self) -> str:
+        return self.hass.data.get(DOMAIN, {}).get(
+            f"{self._entry.entry_id}_mode", "continuous"
+        )
+
+    async def _ensure_stream(self) -> None:
+        if self._conn.is_connected:
+            return
+        _LOGGER.info("On-demand: waking camera and connecting")
+        await asyncio.wait_for(
+            self.hass.async_add_executor_job(self._conn.wake_and_connect),
+            timeout=WAKE_CONNECT_TIMEOUT,
+        )
+        await asyncio.sleep(2.0)
+
+    def _reset_idle_timer(self) -> None:
+        if self._current_mode() != MODE_ON_DEMAND:
+            return
+        if self._idle_unsub is not None:
+            self._idle_unsub()
+        self._idle_unsub = async_call_later(
+            self.hass, ON_DEMAND_IDLE_TIMEOUT, self._idle_expired
+        )
+
+    @callback
+    def _idle_expired(self, _now) -> None:
+        self._idle_unsub = None
+        if self._current_mode() != MODE_ON_DEMAND:
+            return
+        _LOGGER.info("On-demand idle timeout, suspending stream")
+        self.hass.async_add_executor_job(self._conn.suspend)
 
     async def _start_ffmpeg(self, output_args: list[str]):
         """Starts ffmpeg reading DHAV on stdin and attaches a feeder to
@@ -108,6 +141,9 @@ class ImouVd1Camera(ImouVd1Entity, Camera):
             if self._snapshot and time.monotonic() - self._snapshot_at < SNAPSHOT_CACHE_SECONDS:
                 return self._snapshot
 
+            if self._current_mode() == MODE_ON_DEMAND:
+                await self._ensure_stream()
+
             gop = self._conn.open_stream().gop()
             image = await self._decode_latest(gop, width) if gop else None
             if image is None:
@@ -116,6 +152,8 @@ class ImouVd1Camera(ImouVd1Entity, Camera):
             if image:
                 self._snapshot = image
                 self._snapshot_at = time.monotonic()
+
+            self._reset_idle_timer()
             return image or self._snapshot
 
     @staticmethod
@@ -168,6 +206,9 @@ class ImouVd1Camera(ImouVd1Entity, Camera):
             await cleanup()
 
     async def handle_async_mjpeg_stream(self, request: web.Request) -> web.StreamResponse | None:
+        if self._current_mode() == MODE_ON_DEMAND:
+            await self._ensure_stream()
+
         proc, cleanup = await self._start_ffmpeg(
             [
                 "-an",
@@ -177,11 +218,13 @@ class ImouVd1Camera(ImouVd1Entity, Camera):
             ]
         )
         try:
-            return await async_aiohttp_proxy_stream(
+            result = await async_aiohttp_proxy_stream(
                 self.hass,
                 request,
                 proc.stdout,
                 "multipart/x-mixed-replace;boundary=ffmpeg",
             )
+            return result
         finally:
             await cleanup()
+            self._reset_idle_timer()

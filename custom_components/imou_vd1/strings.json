@@ -27,6 +27,9 @@
     "button": {
       "wake": {
         "name": "Wake"
+      },
+      "doorbell": {
+        "name": "Doorbell"
       }
     },
     "binary_sensor": {
